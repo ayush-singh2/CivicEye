@@ -2,10 +2,11 @@
 Metrics chosen from research §2 (SLA compliance, MTTR, aging, per-1000, etc.).
 All computed in Python over SQLite rows (fine at demo scale)."""
 from datetime import datetime, timezone, timedelta
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException
 
 from db import get_conn
 from models import WARDS, ZONES, DEPARTMENT, CATEGORIES, STATUS_FLOW
+from auth import get_current_user
 
 router = APIRouter()
 
@@ -30,6 +31,32 @@ def _rows():
     rows = [{k: r[k] for k in r.keys()} for r in cur.fetchall()]
     conn.close()
     return rows
+
+
+def _analytics_user(user=Depends(get_current_user)):
+    """Admit only roles with an analytics permission; scopes are applied below."""
+    if not any(p.startswith("analytics:") for p in user["permissions"]):
+        raise HTTPException(403, "Missing analytics permission")
+    return user
+
+
+def _scoped_rows(user):
+    """Keep analytics data inside the authenticated user's operational scope."""
+    rows = _rows()
+    if user["role"] == "admin":
+        return rows
+    if user["role"] == "commissioner":
+        return [r for r in rows if r["city_id"] == user.get("city_id")]
+    if user["role"] == "dept":
+        return [r for r in rows if r["department_id"] == user.get("department_id")]
+    if user["role"] == "ward":
+        return [r for r in rows if r["ward_id"] == user.get("ward_id")]
+    raise HTTPException(403, "Analytics are not available for this role")
+
+
+def _require_city_analytics(user):
+    if "analytics:city" not in user["permissions"]:
+        raise HTTPException(403, "Missing permission: analytics:city")
 
 
 def _resolution_hours(r):
@@ -62,8 +89,8 @@ def _filter(rows, zone=None, category=None):
 
 
 @router.get("/api/analytics/overview")
-def overview(zone: str = None, category: str = None):
-    rows = _filter(_rows(), zone, category)
+def overview(zone: str = None, category: str = None, user=Depends(_analytics_user)):
+    rows = _filter(_scoped_rows(user), zone, category)
     total = len(rows)
     open_ = [r for r in rows if r["status"] in OPEN_STATUSES]
     done = [r for r in rows if r["status"] in DONE_STATUSES]
@@ -107,11 +134,20 @@ def overview(zone: str = None, category: str = None):
 
 
 @router.get("/api/analytics/wards")
-def wards():
+def wards(user=Depends(_analytics_user)):
     """League table per ward (research §3 executive view)."""
-    rows = _rows()
+    _require_city_analytics(user)
+    rows = _scoped_rows(user)
+    allowed_cities = {r["city"] for r in rows}
+    if user["role"] == "commissioner" and not allowed_cities:
+        conn = get_conn()
+        city = conn.execute("SELECT name FROM cities WHERE id=?", (user.get("city_id"),)).fetchone()
+        conn.close()
+        allowed_cities = {city[0]} if city else set()
     out = []
     for name, w in WARDS.items():
+        if allowed_cities and w["city"] not in allowed_cities:
+            continue
         wr = [r for r in rows if r["ward"] == name]
         if not wr:
             out.append({"ward": name, "zone": w["zone"], "population": w["population"],
@@ -135,8 +171,8 @@ def wards():
 
 
 @router.get("/api/analytics/departments")
-def departments():
-    rows = _rows()
+def departments(user=Depends(_analytics_user)):
+    rows = _scoped_rows(user)
     out = []
     for cat in CATEGORIES:
         dr = [r for r in rows if r["category"] == cat]
@@ -157,9 +193,11 @@ def departments():
 
 
 @router.get("/api/analytics/trend")
-def trend(days: int = 14):
+def trend(days: int = 14, user=Depends(_analytics_user)):
     """Daily created vs resolved for the last N days (time-series chart)."""
-    rows = _rows()
+    if not 1 <= days <= 365:
+        raise HTTPException(400, "days must be between 1 and 365")
+    rows = _scoped_rows(user)
     today = _now().date()
     series = []
     for i in range(days - 1, -1, -1):
@@ -172,8 +210,8 @@ def trend(days: int = 14):
 
 
 @router.get("/api/analytics/contractors")
-def contractors():
-    rows = _rows()
+def contractors(user=Depends(_analytics_user)):
+    rows = _scoped_rows(user)
     stats = {}
     for r in rows:
         c = r.get("contractor")

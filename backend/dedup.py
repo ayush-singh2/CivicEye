@@ -20,7 +20,7 @@ def find_duplicate(rows, category, lat, lng):
     """Return an existing complaint row within MERGE_RADIUS_M of the same
     category, or None. Resolved issues are ignored (a new one is a new issue)."""
     for row in rows:
-        if row["category"] != category or row["status"] == "Resolved":
+        if row["category"] != category or row["status"] in {"Resolved", "Closed"}:
             continue
         if haversine_m(row["lat"], row["lng"], lat, lng) <= MERGE_RADIUS_M:
             return row

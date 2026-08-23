@@ -25,7 +25,9 @@ export function fileComplaint({ category, severity = 'med', lat, lng, source = '
   fd.append('category', category); fd.append('severity', severity)
   fd.append('lat', lat); fd.append('lng', lng); fd.append('source', source)
   if (imageBlob) fd.append('image', imageBlob, 'capture.jpg')
-  return j('/api/complaints', { method: 'POST', body: fd })
+  // Sending a token is optional for public intake, but attributes a signed-in
+  // resident's report to their account so only they can later give feedback.
+  return j('/api/complaints', { method: 'POST', headers: authHeaders(), body: fd })
 }
 
 function form(obj) {
@@ -53,12 +55,12 @@ export const myComplaints = () => j('/api/my/complaints', { headers: authHeaders
 // ---- analytics ----
 export const getOverview = (filters = {}) => {
   const q = new URLSearchParams(Object.entries(filters).filter(([, v]) => v)).toString()
-  return j(`/api/analytics/overview${q ? '?' + q : ''}`)
+  return j(`/api/analytics/overview${q ? '?' + q : ''}`, { headers: authHeaders() })
 }
-export const getWards = () => j('/api/analytics/wards')
-export const getDepartments = () => j('/api/analytics/departments')
-export const getTrend = (days = 14) => j(`/api/analytics/trend?days=${days}`)
-export const getContractors = () => j('/api/analytics/contractors')
+export const getWards = () => j('/api/analytics/wards', { headers: authHeaders() })
+export const getDepartments = () => j('/api/analytics/departments', { headers: authHeaders() })
+export const getTrend = (days = 14) => j(`/api/analytics/trend?days=${days}`, { headers: authHeaders() })
+export const getContractors = () => j('/api/analytics/contractors', { headers: authHeaders() })
 
 // ---- authed requests (send the stored JWT) ----
 function authHeaders() {

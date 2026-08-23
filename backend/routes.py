@@ -12,7 +12,7 @@ from fastapi import APIRouter, UploadFile, File, Form, HTTPException, WebSocket,
 from fastapi import Depends
 
 from db import get_conn
-from models import STATUS_FLOW, DEPARTMENT, FIELD_ROLE, ESCALATION_LADDER, CITY_CENTERS
+from models import STATUS_FLOW, DEPARTMENT, FIELD_ROLE, SLA_HOURS, ESCALATION_LADDER, CITY_CENTERS
 from dedup import find_duplicate
 from ws import hub
 from auth import require, get_current_user, optional_user
@@ -235,8 +235,16 @@ async def assign(cid: int, officer: str = Form(...), contractor: str = Form(None
     conn = get_conn()
     c = _get(conn, cid)
     scoped_or_403(user, c)
-    ou = conn.execute("SELECT id FROM users WHERE name=?", (officer,)).fetchone()
+    ou = conn.execute(
+        """SELECT u.id FROM users u JOIN roles r ON r.id=u.role_id
+           WHERE u.name=? AND r.key='field'""", (officer,)).fetchone()
     co = conn.execute("SELECT id FROM contractors WHERE name=?", (contractor,)).fetchone() if contractor else None
+    if not ou:
+        conn.close()
+        raise HTTPException(400, "Field officer not found")
+    if contractor and not co:
+        conn.close()
+        raise HTTPException(400, "Contractor not found")
     conn.execute("UPDATE complaints SET status='Assigned', assigned_user_id=?, contractor_id=? WHERE id=?",
                  (ou[0] if ou else None, co[0] if co else None, cid))
     log_event(conn, cid, "Assigned", f"Assigned to {officer}" + (f" · {contractor}" if contractor else ""), user["id"])
@@ -306,7 +314,16 @@ async def escalate(cid: int, user=Depends(require("complaint:escalate"))):
 async def feedback(cid: int, rating: int = Form(...), reopen: int = Form(0),
                    user=Depends(require("complaint:read:own"))):
     conn = get_conn()
-    _get(conn, cid)
+    c = _get(conn, cid)
+    if c["reporter_user_id"] != user["id"]:
+        conn.close()
+        raise HTTPException(403, "You can only provide feedback on your own complaint")
+    if not 1 <= rating <= 5:
+        conn.close()
+        raise HTTPException(400, "Rating must be between 1 and 5")
+    if c["status"] != "Resolved":
+        conn.close()
+        raise HTTPException(400, "Feedback is available only after a complaint is resolved")
     if reopen:
         conn.execute("UPDATE complaints SET status='Registered', reopened=1, citizen_rating=?, resolved_at=NULL WHERE id=?", (rating, cid))
         log_event(conn, cid, "Registered", f"Reopened by citizen (rating {rating}/5)")
@@ -321,14 +338,17 @@ def meta():
     conn = get_conn()
     wards = {w["ward"]: {"city": w["city"], "zone": w["zone"], "lat": w["lat"], "lng": w["lng"]}
              for w in _wards(conn)}
+    zones = sorted({(w["city"], w["zone"]) for w in _wards(conn)})
     officers = [{"name": r["name"], "role": r["role"], "email": r["email"]}
                 for r in conn.execute(
                     """SELECT u.name,u.email,rl.key AS role FROM users u JOIN roles rl ON rl.id=u.role_id
                        WHERE rl.key IN ('field','ward','dept','commissioner','driver')""").fetchall()]
     conn.close()
     return {"city": "Bengaluru (demo)", "center": CITY_CENTERS["Bengaluru"],
-            "zones": [], "wards": wards, "departments": DEPARTMENT,
-            "officers": officers, "status_flow": STATUS_FLOW}
+            "zones": [{"city": city, "name": zone} for city, zone in zones],
+            "wards": wards, "departments": DEPARTMENT, "sla_hours": SLA_HOURS,
+            "escalation_ladder": ESCALATION_LADDER, "officers": officers,
+            "status_flow": STATUS_FLOW}
 
 
 @router.websocket("/ws")

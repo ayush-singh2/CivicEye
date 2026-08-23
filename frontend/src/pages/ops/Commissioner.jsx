@@ -18,7 +18,7 @@ import OpsShell from '../../components/OpsShell'
 import {
   KPI, Card, DataTable, Badge, SLABadge, CategoryTag, Bar,
 } from '../../components/ui'
-import { useComplaints, useToasts } from '../../lib/hooks'
+import { useMyComplaints, useToasts } from '../../lib/hooks'
 import {
   getOverview, getWards, getTrend, getDepartments, escalateComplaint,
 } from '../../api'
@@ -49,7 +49,7 @@ function toSeries(obj) {
 }
 
 export default function Commissioner() {
-  const { rows } = useComplaints()
+  const { rows } = useMyComplaints()
   const { push } = useToasts()
   const [overview, setOverview] = useState(null)
   const [wards, setWards] = useState([])
