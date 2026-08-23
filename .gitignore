@@ -1,6 +1,10 @@
 # Python
+.env
+backend/.env
 .venv/
 backend/.venv/
+venv/
+backend/venv/
 __pycache__/
 *.pyc
 *.db

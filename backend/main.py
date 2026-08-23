@@ -9,6 +9,7 @@ from routes import router, UPLOAD_DIR
 from analytics import router as analytics_router
 from auth import router as auth_router
 from admin import router as admin_router
+from detect import router as detect_router
 
 app = FastAPI(title="CivicEye API", version="0.1.0")
 
@@ -31,6 +32,7 @@ app.include_router(router)
 app.include_router(analytics_router)
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(detect_router)
 app.mount("/uploads", StaticFiles(directory=UPLOAD_DIR), name="uploads")
 
 

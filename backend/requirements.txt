@@ -3,3 +3,5 @@ uvicorn[standard]==0.34.0
 pydantic==2.10.4
 python-multipart==0.0.20
 PyJWT==2.9.0
+inference-sdk
+python-dotenv
